@@ -1,0 +1,39 @@
+services:
+  redis:
+    image: redis:7-alpine
+    # Bounded memory + LRU eviction as a second guard besides per-key TTLs.
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  app:
+    build: ./app
+    # No container_name and no host port: required so the service can be scaled.
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      CACHE_TTL_SECONDS: "60"
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.5"   # the autoscaler computes utilization against this limit
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  lb:
+    # Config is baked into the image; bind mounts break on paths containing ':'.
+    build: ./nginx
+    ports:
+      - "8088:80"
+    depends_on:
+      - app
